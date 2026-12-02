@@ -1,4 +1,5 @@
 import os, time, threading, requests
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from dotenv import load_dotenv
 from telegram import Update
 from telegram.ext import Application, CommandHandler, ContextTypes
@@ -13,15 +14,21 @@ WATCH = ["BTC", "ETH", "XAU", "SPX", "AAPL"]
 last_signals = {}
 
 def send_text(text):
-    requests.post(f"https://api.telegram.org/bot{TOKEN}/sendMessage",
-                  json={"chat_id": CHAT_ID, "text": text,
-                        "parse_mode": "HTML",
-                        "disable_web_page_preview": True}, timeout=20)
+    try:
+        requests.post(f"https://api.telegram.org/bot{TOKEN}/sendMessage",
+                      json={"chat_id": CHAT_ID, "text": text,
+                            "parse_mode": "HTML",
+                            "disable_web_page_preview": True}, timeout=20)
+    except Exception:
+        pass
 
 def send_photo(path, caption):
-    requests.post(f"https://api.telegram.org/bot{TOKEN}/sendPhoto",
-                  json={"chat_id": CHAT_ID, "caption": caption}, timeout=30,
-                  files={"photo": open(path, "rb")})
+    try:
+        requests.post(f"https://api.telegram.org/bot{TOKEN}/sendPhoto",
+                      json={"chat_id": CHAT_ID, "caption": caption}, timeout=30,
+                      files={"photo": open(path, "rb")})
+    except Exception:
+        pass
 
 def run_analysis():
     for s in WATCH:
@@ -36,9 +43,9 @@ def run_analysis():
                 p = render_chart(candles, s, f"{s}.png")
                 send_photo(p, f"{s} - {a['signal']}")
                 os.remove(p)
-            time.sleep(1)
         except Exception:
             pass
+        time.sleep(1)
 
 def scheduler():
     while True:
@@ -57,6 +64,19 @@ def scheduler():
         except Exception:
             pass
         time.sleep(1800)
+
+class H(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain")
+        self.end_headers()
+        self.wfile.write(b"bot alive")
+    def log_message(self, *a):
+        pass
+
+def http_server():
+    port = int(os.getenv("PORT", 8080))
+    HTTPServer(("0.0.0.0", port), H).serve_forever()
 
 async def cmd_start(update, ctx):
     await update.message.reply_text("Market Analysis Bot\n\n/analysis\n/chart BTC\n/help")
@@ -86,6 +106,7 @@ async def cmd_help(update, ctx):
     await update.message.reply_text("/analysis\n/chart SYMBOL\n/update\n/start")
 
 def main():
+    threading.Thread(target=http_server, daemon=True).start()
     app = Application.builder().token(TOKEN).build()
     app.add_handler(CommandHandler("start", cmd_start))
     app.add_handler(CommandHandler("analysis", cmd_analysis))

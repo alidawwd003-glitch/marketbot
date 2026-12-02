@@ -4,3 +4,4 @@ matplotlib
 mplfinance
 requests
 python-dotenv
+python-telegram-bot

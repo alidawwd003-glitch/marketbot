@@ -15,66 +15,74 @@ def rsi(s, n=14):
 def macd(s, fast=12, slow=26, sig=9):
     m = ema(s, fast) - ema(s, slow)
     sg = ema(m, sig)
-    return m, sg, m - sg
+    return m, sg
 
 def atr(df, n=14):
     h, l, c = df["h"], df["l"], df["c"].shift()
     tr = pd.concat([h - l, (h - c).abs(), (l - c).abs()], axis=1).max(axis=1)
     return tr.ewm(alpha=1/n, adjust=False).mean()
 
-def support_resistance(df, lookback=60):
-    d = df.tail(lookback)
-    return round(d["l"].min(), 4), round(d["h"].max(), 4)
-
 def analyze(symbol, interval="1h"):
     data, src = get_candles(symbol, interval, 200)
-    if len(data) < 60:
+    if not data or len(data) < 60:
         return None
     df = pd.DataFrame(data)
     c = df["c"]
     price = float(c.iloc[-1])
     r = float(rsi(c).iloc[-1])
-    m, sg, hist = macd(c)
-    macd_cross = "positive" if (m.iloc[-1] > sg.iloc[-1] and m.iloc[-2] <= sg.iloc[-2]) else \
-                 "negative" if (m.iloc[-1] < sg.iloc[-1] and m.iloc[-2] >= sg.iloc[-2]) else "none"
+    m, sg = macd(c)
+    cross = "positive" if (m.iloc[-1] > sg.iloc[-1] and m.iloc[-2] <= sg.iloc[-2]) else \
+            "negative" if (m.iloc[-1] < sg.iloc[-1] and m.iloc[-2] >= sg.iloc[-2]) else "none"
     e20, e50 = ema(c, 20), ema(c, 50)
     a = float(atr(df).iloc[-1])
-    sup, res = support_resistance(df)
+    d60 = df.tail(60)
+    support = float(d60["l"].min())
+    resistance = float(d60["h"].max())
     score = 0
     reasons = []
     if r < 30:
         score += 2
-        reasons.append(f"RSI {r:.0f} oversold")
+        reasons.append("RSI oversold")
     elif r > 70:
         score -= 2
-        reasons.append(f"RSI {r:.0f} overbought")
-    if macd_cross == "positive":
+        reasons.append("RSI overbought")
+    if cross == "positive":
         score += 2
         reasons.append("MACD bullish cross")
-    elif macd_cross == "negative":
+    elif cross == "negative":
         score -= 2
         reasons.append("MACD bearish cross")
     if price > float(e20.iloc[-1]) > float(e50.iloc[-1]):
         score += 1
-        reasons.append("Price above EMA20 > EMA50")
+        reasons.append("Price above EMA20 > EMA50 (uptrend)")
     elif price < float(e20.iloc[-1]) < float(e50.iloc[-1]):
         score -= 1
-        reasons.append("Price below EMA20 < EMA50")
+        reasons.append("Price below EMA20 < EMA50 (downtrend)")
     if score >= 2:
         signal, label = "BUY", "GREEN"
     elif score <= -2:
         signal, label = "SELL", "RED"
     else:
         signal, label = "HOLD", "YELLOW"
-    sl = round(price - 1.5 * a, 4) if signal == "BUY" else round(price + 1.5 * a, 4)
-    tp1 = round(res, 4) if signal == "BUY" else round(sup, 4)
-    tp2 = round(res + a, 4) if signal == "BUY" else round(sup - a, 4)
+    if signal == "BUY":
+        sl = price - 1.5 * a
+        tp1 = resistance
+        tp2 = resistance + a
+    elif signal == "SELL":
+        sl = price + 1.5 * a
+        tp1 = support
+        tp2 = support - a
+    else:
+        sl = price - 1.5 * a
+        tp1 = resistance
+        tp2 = support
     conf = min(95, max(10, 50 + score * 9))
     return {"symbol": symbol, "src": src, "price": price, "signal": signal,
-            "label": label, "rsi": r, "macd": macd_cross, "ema20": float(e20.iloc[-1]),
-            "ema50": float(e50.iloc[-1]), "atr": a, "support": sup, "resistance": res,
-            "sl": sl, "tp1": tp1, "tp2": tp2, "conf": conf,
-            "reasons": reasons or ["No strong signals"]}
+            "label": label, "rsi": r, "macd": cross,
+            "ema20": float(e20.iloc[-1]), "ema50": float(e50.iloc[-1]),
+            "atr": a, "support": support, "resistance": resistance,
+            "sl": float(sl), "tp1": float(tp1), "tp2": float(tp2),
+            "conf": int(conf), "reasons": reasons or ["No strong signal"]}
 
 def format_msg(a):
     L = [f"{a['label']} {a['symbol']} - {a['signal']}", ""]
